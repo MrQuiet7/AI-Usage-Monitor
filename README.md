@@ -2,7 +2,7 @@
 
 \<p align="center">   \<img src="images/ai-usage-monitor.jpg" alt="AI Usage Monitor" width="100%"> \</p>
 
-\<p align="center">   \<strong>An analog hardware monitor for AI usage limits.\</strong>   \<br>   Built with ESP32-C3, Python, and a vintage-style analog panel meter. \</p>
+\<p align="center">   \<strong>An analog hardware monitor for AI usage limits.\</strong>   \<br>   Built with ESP32-C3, Python, and an analog panel meter. \</p>
 
 \<p align="center">   \<a href="YOUR_PRINTABLES_LINK">3D Printable Enclosure\</a>   ·   \<a href="#mac-server-setup">Setup Guide\</a>   ·   \<a href="#hardware">Hardware\</a> \</p>
 
@@ -20,13 +20,13 @@ The ESP32 reads this information and controls the gauge using PWM. An orange LED
 
 ## Features
 
-- Analog gauge displaying remaining usage.
+- Analog gauge displaying remaining AI usage.
 - Local Python server running on macOS.
 - ESP32-C3-based hardware.
 - Wireless communication over local Wi-Fi.
 - Automatic server startup using macOS LaunchAgent.
 - Orange LED warning for low remaining usage.
-- 3D-printable enclosure.
+- Custom 3D-printed enclosure.
 
 ## Hardware
 
@@ -75,19 +75,15 @@ The firmware handles Wi-Fi connectivity, communication with the Mac server, gaug
 
 ### ESP32-C3 Wi-Fi Configuration
 
-The firmware uses a reduced Wi-Fi transmit power:
+The firmware uses the following Wi-Fi transmit power setting:
 
 ```cpp
 WiFi.setTxPower(WIFI_POWER_8_5dBm);
 ```
 
-This sets the ESP32-C3 Wi-Fi transmission power to approximately 8.5 dBm instead of using a higher default power level.
+This configures the ESP32-C3 Wi-Fi transmission power to approximately 8.5 dBm.
 
-The setting was chosen during hardware testing to reduce unnecessary radio transmission power and improve the stability of this particular setup.
-
-The value can be adjusted depending on the board, router distance, and network conditions.
-
-**Note:** This is a project-specific configuration, not a mandatory setting for every ESP32-C3 board.
+This value was selected during hardware testing for this particular setup. It is not a mandatory setting for every ESP32-C3 project. Wi-Fi range and stability should be tested according to the board, router distance, and network environment.
 
 ---
 
@@ -95,22 +91,22 @@ The value can be adjusted depending on the board, router distance, and network c
 
 The Mac acts as a local bridge between CodexBar and the ESP32.
 
-The Python server runs locally on macOS and provides usage information through an HTTP endpoint.
+The Python server retrieves usage information from CodexBar and provides it through a local HTTP endpoint.
 
-You do not need to download a separate server package from this repository. You will create the server files directly on your own Mac by following the instructions below.
+You do not need to download a separate server package from this repository. All server files are created locally on your own Mac using Terminal.
 
 ## 1. Requirements
 
-- macOS
+- A Mac running macOS
 - Python 3
 - CodexBar CLI
-- ESP32 and Mac connected to the same Wi-Fi network
+- ESP32 connected to the same local Wi-Fi network
 
 ## 2. Configure CodexBar
 
 Install CodexBar and make sure its CLI is available.
 
-Check the installation:
+Check its installation:
 
 ```bash
 which codexbar
@@ -124,6 +120,14 @@ The original development setup used:
 
 Make sure CodexBar is authenticated and can retrieve your usage information before continuing.
 
+Test the command:
+
+```bash
+codexbar usage --format json
+```
+
+It should return JSON data containing your usage information.
+
 ## 3. Create the project directory
 
 Open Terminal:
@@ -135,13 +139,15 @@ cd ~/AI-Usage-Monitor
 
 ## 4. Configure the API token
 
-Generate a private random token:
+The server uses a private token to authenticate requests from the ESP32.
+
+Generate a random token and save it in a local `.env` file:
 
 ```bash
 python3 -c 'import secrets,pathlib; p=pathlib.Path(".env"); p.write_text("AI_USAGE_TOKEN="+secrets.token_urlsafe(32)+"\n"); p.chmod(0o600)'
 ```
 
-Load the token into your Terminal session:
+Load the token into your current Terminal session:
 
 ```bash
 set -a
@@ -151,43 +157,288 @@ set +a
 
 Keep this token private. It must also be configured in your ESP32 firmware.
 
-Never upload your `.env` file or private token to GitHub.
+**Never upload `.env` or your private token to GitHub.**
 
 ## 5. Create the Python server
 
-Create a file named:
+Create a new file:
 
-```text
-server.py
+```bash
+nano ~/AI-Usage-Monitor/server.py
 ```
 
-inside:
+Paste the following code into the file:
 
-```text
-~/AI-Usage-Monitor/
+```python
+import json
+import os
+import subprocess
+import threading
+import time
+
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+
+
+HOST = "0.0.0.0"
+PORT = 8765
+
+UPDATE_INTERVAL = 60
+COMMAND_TIMEOUT = 20
+
+CODEXBAR_PATH = os.environ.get(
+    "CODEXBAR_PATH",
+    "/opt/homebrew/bin/codexbar"
+)
+
+API_TOKEN = os.environ.get("AI_USAGE_TOKEN")
+
+cache = None
+last_error = None
+
+cache_lock = threading.Lock()
+
+
+def utc_now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def fetch_usage():
+
+    result = subprocess.run(
+        [
+            CODEXBAR_PATH,
+            "usage",
+            "--format",
+            "json"
+        ],
+        capture_output=True,
+        text=True,
+        timeout=COMMAND_TIMEOUT,
+        check=True
+    )
+
+    payload = json.loads(result.stdout)
+
+    if not isinstance(payload, list):
+        raise ValueError("Unexpected CodexBar JSON format")
+
+    codex_data = next(
+        (
+            item for item in payload
+            if item.get("provider") == "codex"
+        ),
+        None
+    )
+
+    if codex_data is None:
+        raise ValueError("Codex provider not found")
+
+    primary = codex_data["usage"]["primary"]
+
+    used_percent = float(primary["usedPercent"])
+    remaining_percent = 100.0 - used_percent
+
+    return {
+        "status": "ok",
+        "provider": "codex",
+        "usedPercent": round(used_percent, 2),
+        "remainingPercent": round(remaining_percent, 2),
+        "resetsAt": primary.get("resetsAt"),
+        "resetDescription": primary.get("resetDescription"),
+        "updatedAt": codex_data.get("updatedAt"),
+        "fetchedAt": utc_now()
+    }
+
+
+def update_usage():
+
+    global cache, last_error
+
+    try:
+
+        new_data = fetch_usage()
+
+        with cache_lock:
+            cache = new_data
+            last_error = None
+
+        print(
+            "Usage:",
+            new_data["usedPercent"],
+            "% | Remaining:",
+            new_data["remainingPercent"],
+            "%",
+            flush=True
+        )
+
+    except Exception as error:
+
+        with cache_lock:
+            last_error = str(error)
+
+        print(
+            "Update error:",
+            error,
+            flush=True
+        )
+
+
+def update_loop():
+
+    while True:
+
+        update_usage()
+
+        time.sleep(UPDATE_INTERVAL)
+
+
+class UsageHandler(BaseHTTPRequestHandler):
+
+    def send_json(self, status_code, data):
+
+        body = json.dumps(data).encode("utf-8")
+
+        self.send_response(status_code)
+
+        self.send_header(
+            "Content-Type",
+            "application/json"
+        )
+
+        self.send_header(
+            "Content-Length",
+            str(len(body))
+        )
+
+        self.send_header(
+            "Cache-Control",
+            "no-store"
+        )
+
+        self.end_headers()
+
+        self.wfile.write(body)
+
+    def do_GET(self):
+
+        parsed = urlparse(self.path)
+
+        if parsed.path != "/usage":
+
+            self.send_json(
+                404,
+                {"error": "Not found"}
+            )
+
+            return
+
+        params = parse_qs(parsed.query)
+
+        supplied_token = params.get("token", [None])[0]
+
+        if not API_TOKEN or supplied_token != API_TOKEN:
+
+            self.send_json(
+                401,
+                {"error": "Unauthorized"}
+            )
+
+            return
+
+        with cache_lock:
+
+            current_data = (
+                cache.copy() if cache else None
+            )
+
+            current_error = last_error
+
+        if current_data is None:
+
+            self.send_json(
+                503,
+                {
+                    "status": "error",
+                    "error": current_error or "Usage data unavailable"
+                }
+            )
+
+            return
+
+        if current_error:
+            current_data["lastError"] = current_error
+
+        self.send_json(
+            200,
+            current_data
+        )
+
+    def log_message(self, format, *args):
+
+        print(
+            "%s - %s" % (
+                self.address_string(),
+                format % args
+            ),
+            flush=True
+        )
+
+
+def main():
+
+    if not API_TOKEN:
+
+        raise RuntimeError(
+            "AI_USAGE_TOKEN is not configured"
+        )
+
+    updater = threading.Thread(
+        target=update_loop,
+        daemon=True
+    )
+
+    updater.start()
+
+    server = ThreadingHTTPServer(
+        (HOST, PORT),
+        UsageHandler
+    )
+
+    print(
+        f"AI Usage Monitor server running on {HOST}:{PORT}",
+        flush=True
+    )
+
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
 ```
 
-The server is responsible for:
+Save the file:
 
-- Retrieving usage information from CodexBar.
-- Refreshing the information periodically.
-- Providing a local HTTP endpoint.
-- Authenticating requests using the private token.
-- Returning usage information in JSON format.
+- Press `Control + O`
+- Press `Enter`
+- Press `Control + X`
 
-The server listens on port `8765`.
+The server now has the following responsibilities:
 
-The API endpoint is:
+- Runs `codexbar usage --format json`.
+- Refreshes usage information every 60 seconds.
+- Reads the Codex usage percentage.
+- Calculates remaining usage.
+- Stores the latest successful result in memory.
+- Serves the information through an HTTP endpoint.
+- Requires a private token for every API request.
 
-```text
-http://MAC_IP:8765/usage?token=YOUR_TOKEN
-```
+The server uses Python's standard library, so no additional Python packages are required.
 
-The server implementation and its configuration are local to your Mac and are not included in this repository.
+## 6. Run the server manually
 
-## 6. Run the server
-
-From Terminal:
+Run:
 
 ```bash
 cd ~/AI-Usage-Monitor
@@ -199,9 +450,18 @@ set +a
 python3 server.py
 ```
 
+You should see a message similar to:
+
+```text
+AI Usage Monitor server running on 0.0.0.0:8765
+Usage: 59.0 % | Remaining: 41.0 %
+```
+
+Keep this Terminal window open while testing.
+
 ## 7. Find your Mac's local IP address
 
-Run:
+Open another Terminal window and run:
 
 ```bash
 ipconfig getifaddr en0
@@ -243,9 +503,7 @@ Replace the example IP and token with your own values:
 curl "http://192.168.1.8:8765/usage?token=YOUR_TOKEN"
 ```
 
-A successful response should return JSON data containing the latest usage information.
-
-Example:
+A successful request should return JSON data similar to:
 
 ```json
 {
@@ -253,38 +511,114 @@ Example:
   "provider": "codex",
   "usedPercent": 59,
   "remainingPercent": 41,
-  "resetsAt": "2026-12-29T10:52:45Z"
+  "resetsAt": "2026-12-29T10:52:45Z",
+  "resetDescription": "Dec 29 at 2:22 PM",
+  "updatedAt": null,
+  "fetchedAt": "2026-12-18T..."
 }
 ```
 
-## 9. Configure Automatic Startup
+The actual values depend on your Codex usage.
 
-To make the server run automatically in the background, macOS LaunchAgent can be used.
+If the request returns HTTP 401, check your token.
 
-Create a startup script:
+If it returns HTTP 503, check the server output and CodexBar authentication.
 
-```text
-~/AI-Usage-Monitor/start_server.sh
+---
+
+# Automatic Startup on macOS
+
+The server can run automatically in the background using macOS LaunchAgent.
+
+This allows it to start when you log in and restart if the process exits.
+
+## 9. Create the startup script
+
+Create:
+
+```bash
+nano ~/AI-Usage-Monitor/start_server.sh
 ```
 
-Make it executable:
+Paste:
+
+```bash
+#!/bin/zsh
+
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+
+cd "$HOME/AI-Usage-Monitor" || exit 1
+
+set -a
+source .env
+set +a
+
+exec "$(command -v python3)" server.py
+```
+
+Save and exit.
+
+Make the script executable:
 
 ```bash
 chmod +x ~/AI-Usage-Monitor/start_server.sh
 ```
 
-Create a LaunchAgent configuration:
+If Python is installed in a non-standard location, make sure its directory is included in PATH.
 
-```text
-~/Library/LaunchAgents/com.hossein.aiusagemonitor.plist
+## 10. Create the LaunchAgent
+
+Create the LaunchAgents directory:
+
+```bash
+mkdir -p ~/Library/LaunchAgents
 ```
 
-The LaunchAgent should:
+Create the configuration file:
 
-- Start the Python server when you log in.
-- Keep the server running.
-- Restart it if the process exits.
-- Write output and error logs for troubleshooting.
+```bash
+nano ~/Library/LaunchAgents/com.hossein.aiusagemonitor.plist
+```
+
+Paste:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+"http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+
+<plist version="1.0">
+<dict>
+
+    <key>Label</key>
+    <string>com.hossein.aiusagemonitor</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/zsh</string>
+        <string>-lc</string>
+        <string>exec "$HOME/AI-Usage-Monitor/start_server.sh"</string>
+    </array>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <true/>
+
+    <key>StandardOutPath</key>
+    <string>/tmp/ai-usage-monitor.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>/tmp/ai-usage-monitor-error.log</string>
+
+</dict>
+</plist>
+```
+
+Save and exit.
+
+## 11. Validate and load the LaunchAgent
 
 Validate the configuration:
 
@@ -292,7 +626,13 @@ Validate the configuration:
 plutil -lint ~/Library/LaunchAgents/com.hossein.aiusagemonitor.plist
 ```
 
-Load it:
+Expected output:
+
+```text
+OK
+```
+
+Load the service:
 
 ```bash
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.hossein.aiusagemonitor.plist
@@ -304,16 +644,49 @@ Check its status:
 launchctl print gui/$(id -u)/com.hossein.aiusagemonitor
 ```
 
-## 10. Troubleshooting
+The server should now start automatically when you log in.
 
-| Problem                   | Possible solution             |
-| ------------------------- | ----------------------------- |
-| ESP32 cannot connect      | Check Mac IP and Wi-Fi        |
-| API authentication fails  | Check the token               |
-| Server does not start     | Check Python path and logs    |
-| CodexBar returns an error | Check CodexBar authentication |
-| Mac IP changes            | Configure DHCP reservation    |
-| Server stops unexpectedly | Check LaunchAgent status      |
+## 12. Check server logs
+
+View standard output:
+
+```bash
+tail -f /tmp/ai-usage-monitor.log
+```
+
+View errors:
+
+```bash
+tail -f /tmp/ai-usage-monitor-error.log
+```
+
+## 13. Restart or stop the service
+
+Stop the service:
+
+```bash
+launchctl bootout gui/$(id -u)/com.hossein.aiusagemonitor
+```
+
+Start it again:
+
+```bash
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.hossein.aiusagemonitor.plist
+```
+
+---
+
+# Troubleshooting
+
+| Problem                   | Possible solution                               |
+| ------------------------- | ----------------------------------------------- |
+| ESP32 cannot connect      | Check Mac IP and Wi-Fi                          |
+| API authentication fails  | Check the token                                 |
+| Server returns HTTP 503   | Check CodexBar and server logs                  |
+| Server does not start     | Check Python path and LaunchAgent configuration |
+| CodexBar returns an error | Check CodexBar authentication                   |
+| Mac IP changes            | Configure DHCP reservation                      |
+| Server stops unexpectedly | Check LaunchAgent status                        |
 
 ### Useful commands
 
@@ -359,4 +732,10 @@ The ESP32 and Mac communicate over the local network. The project does not requi
 
 ## License
 
-This project is licensed under the MIT License. See the `LICENSE` file for details.
+The source code and project materials are published for viewing and documentation purposes.
+
+All rights are reserved unless a separate license or written permission is provided by the author.
+
+Commercial use, redistribution, or incorporation into commercial products is not authorized by the author.
+
+For licensing inquiries, please contact the project author.
