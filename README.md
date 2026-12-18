@@ -1,16 +1,16 @@
 # AI Usage Monitor
 
-\<p align="center">   \<img src="images/ai-usage-monitor.jpg" alt="AI Usage Monitor" width="100%"> \</p>
+<p align="center">   <img src="images/ai-usage-monitor.jpg" alt="AI Usage Monitor" width="100%"> </p>
 
-\<p align="center">   \<strong>An analog hardware monitor for AI usage limits.\</strong>   \<br>   Built with ESP32-C3, Python, and an analog panel meter. \</p>
+<p align="center">   <strong>An analog hardware monitor for AI usage limits.</strong>   <br>   Built with ESP32-C3, Python, and an analog panel meter. </p>
 
-\<p align="center">
-&#x20; \<a href="YOUR_PRINTABLES_LINK">3D Printable Enclosure\</a>
+<p align="center">
+&#x20; <a href="YOUR_PRINTABLES_LINK">3D Printable Enclosure</a>
 &#x20; ·
-&#x20; \<a href="#mac-server-setup">Setup Guide\</a>
+&#x20; <a href="#mac-server-setup">Setup Guide</a>
 &#x20; ·
-&#x20; \<a href="#hardware">Hardware\</a>
-\</p>
+&#x20; <a href="#hardware">Hardware</a>
+</p>
 
 ---
 
