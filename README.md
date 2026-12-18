@@ -4,7 +4,13 @@
 
 \<p align="center">   \<strong>An analog hardware monitor for AI usage limits.\</strong>   \<br>   Built with ESP32-C3, Python, and an analog panel meter. \</p>
 
-\<p align="center">   \<a href="YOUR_PRINTABLES_LINK">3D Printable Enclosure\</a>   ·   \<a href="#mac-server-setup">Setup Guide\</a>   ·   \<a href="#hardware">Hardware\</a> \</p>
+\<p align="center">
+&#x20; \<a href="YOUR_PRINTABLES_LINK">3D Printable Enclosure\</a>
+&#x20; ·
+&#x20; \<a href="#mac-server-setup">Setup Guide\</a>
+&#x20; ·
+&#x20; \<a href="#hardware">Hardware\</a>
+\</p>
 
 ---
 
@@ -28,36 +34,132 @@ The ESP32 reads this information and controls the gauge using PWM. An orange LED
 - Orange LED warning for low remaining usage.
 - Custom 3D-printed enclosure.
 
-## Hardware
+---
 
-- ESP32-C3 Super Mini
-- Analog panel meter
-- Orange LED
-- 2N2222 NPN transistor
-- 1 kΩ base resistor
-- 220 Ω LED resistor
-- USB-C power supply
-- Custom 3D-printed enclosure
+# Hardware
 
-## System Architecture
+## Bill of Materials (BOM)
+
+| Component                   | Quantity | Description                   |
+| --------------------------- | -------: | ----------------------------- |
+| ESP32-C3 Super Mini         |        1 | Main controller               |
+| Analog panel meter          |        1 | Analog usage indicator        |
+| Orange LED                  |        1 | Low-usage warning             |
+| 2N2222 NPN transistor       |        1 | LED switching                 |
+| 1 kΩ resistor               |        1 | Transistor base resistor      |
+| 220 Ω resistor              |        1 | LED current-limiting resistor |
+| USB-C 5V power supply       |        1 | Power source                  |
+| Custom 3D-printed enclosure |        1 | Project enclosure             |
+
+Additional wiring, connectors, and prototyping materials may be required depending on the assembly method.
+
+## ESP32-C3 Super Mini Pinout
+
+The project uses the following GPIO connections:
+
+| ESP32-C3 Pin | Connected To                     | Function           |
+| ------------ | -------------------------------- | ------------------ |
+| GPIO4        | Analog meter (+)                 | Gauge PWM output   |
+| GPIO5        | 1 kΩ resistor → 2N2222 Base      | LED control signal |
+| GND          | Meter (−) and transistor Emitter | Common ground      |
+| 5V / VBUS    | LED resistor                     | LED power supply   |
+
+**Important:** ESP32 GPIO pins operate at 3.3V logic. Never connect the 5V supply directly to a GPIO pin.
+
+Board labels and physical pin positions may vary between ESP32-C3 Super Mini manufacturers. Identify the GPIO numbers printed on your specific board rather than relying only on physical pin position.
+
+## Wiring Guide
+
+### 1. Analog Gauge
+
+The analog panel meter is controlled directly by the ESP32 using PWM.
+
+| Gauge Connection | ESP32 Connection |
+| ---------------- | ---------------- |
+| Positive (+)     | GPIO4            |
+| Negative (−)     | GND              |
+
+The meter is driven directly from GPIO4 in this build. No external transistor is used for the gauge.
+
+The firmware controls the gauge position by changing the PWM duty cycle.
+
+### 2. Orange Warning LED
+
+The warning LED is driven using a 2N2222 NPN transistor as a low-side switch.
+
+This keeps the LED current away from the ESP32 GPIO pin.
+
+**Connections:**
+
+| Component Pin                | Connection      |
+| ---------------------------- | --------------- |
+| ESP32 GPIO5                  | 1 kΩ resistor   |
+| Other side of 1 kΩ resistor  | 2N2222 Base     |
+| 2N2222 Emitter               | GND             |
+| 2N2222 Collector             | LED Cathode (−) |
+| LED Anode (+)                | 220 Ω resistor  |
+| Other side of 220 Ω resistor | 5V              |
+
+The ESP32 ground and the 5V power supply ground must be connected together.
+
+### LED Circuit Diagram
 
 ```text
-CodexBar
-   |
-   v
-Mac
-Python HTTP Server
-   |
-   | Local Wi-Fi
-   v
-ESP32-C3
-   |
-   +---- Analog Gauge (PWM)
-   |
-   +---- Warning LED
+              +5V
+               |
+             220Ω
+               |
+               |
+          LED Anode (+)
+               |
+             LED
+               |
+          LED Cathode (-)
+               |
+               |
+          Collector
+             |
+          2N2222
+             |
+          Emitter
+             |
+             |
+            GND
+
+
+ESP32 GPIO5
+     |
+    1kΩ
+     |
+    Base
 ```
 
-## 3D Printed Enclosure
+### 3. Common Ground
+
+All ground connections must be electrically connected:
+
+```text
+ESP32 GND
+    |
+    +------ Analog Meter (-)
+    |
+    +------ 2N2222 Emitter
+    |
+    +------ 5V Power Supply GND
+```
+
+**Important assembly notes:**
+
+- Always use the 1 kΩ resistor between GPIO5 and the transistor Base.
+- Do not connect the LED directly to GPIO5.
+- Use a 220 Ω current-limiting resistor with the LED.
+- Check the exact 2N2222 pinout from the datasheet for your transistor manufacturer and package. Pin arrangements can differ.
+- The 5V supply powers the LED circuit, not the ESP32 GPIO.
+- Disconnect power before changing wiring.
+
+---
+
+# 3D Printed Enclosure
 
 The enclosure was designed specifically for this project.
 
@@ -65,7 +167,9 @@ The enclosure was designed specifically for this project.
 
 [View the model on Printables](YOUR_PRINTABLES_LINK)
 
-## Arduino Firmware
+---
+
+# Arduino Firmware
 
 The ESP32 firmware is available in:
 
@@ -734,7 +838,7 @@ The ESP32 and Mac communicate over the local network. The project does not requi
 
 The source code and project materials are published for viewing and documentation purposes.
 
-All rights are reserved unless a separate license or written permission is provided by the author.
+All rights reserved unless a separate license or written permission is provided by the author.
 
 Commercial use, redistribution, or incorporation into commercial products is not authorized by the author.
 
